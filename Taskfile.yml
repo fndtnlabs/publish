@@ -1,0 +1,17 @@
+version: '3'
+
+includes:
+  go:
+    taskfile: https://raw.githubusercontent.com/fndtnlabs/ci/v1.4.0/go.yml
+    checksum: cc6a9b539e6a1baa62dc19c67830c19646e7184a9b7e55d7fa487423db5676f7
+    flatten: true
+
+env:
+  GOWORK: 'off'
+
+tasks:
+  build:
+    vars:
+      OUTPUT: '{{.OUTPUT | default "dist/publish"}}'
+    cmds:
+      - CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o {{.OUTPUT}} ./cmd/publish

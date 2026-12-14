@@ -1,0 +1,37 @@
+linters:
+  settings:
+    depguard:
+      rules:
+        modules:
+          allow:
+            - github.com/fndtnlabs/publish
+            - github.com/spf13/cobra
+            - golang.org/x/term
+        base:
+          list-mode: lax
+          files:
+            - "**/internal/provider/**"
+            - "**/internal/semver/**"
+          deny:
+            - pkg: github.com/fndtnlabs/publish/internal/cli
+              desc: "provider and semver sit below cli in the layer order cli, provider and semver"
+    tagliatelle:
+      case:
+        overrides:
+          - pkg: internal/provider
+            rules:
+              json: snake
+  exclusions:
+    rules:
+      - path: ^internal/cli/git\.go$
+        linters:
+          - gosec
+        text: G204
+      - path: ^internal/provider/provider\.go$
+        linters:
+          - gosec
+        text: G204|G304
+      - path: _test\.go$
+        linters:
+          - gosec
+        text: G204|G304|G306
