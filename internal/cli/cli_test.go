@@ -30,15 +30,16 @@ const (
   "private": true
 }
 `
-	feature      = "feat(auth.ts): add authentication with JWT"
-	untracked    = "?? auth.ts"
-	initial      = "initial"
-	approveKey   = "\n"
-	escapeKey    = "\x1b"
-	manifestName = "package.json"
-	patched      = "0.1.1"
-	bumpFlag     = "--bump"
-	providerFlag = "--provider"
+	feature        = "feat(auth.ts): add authentication with JWT"
+	untracked      = "?? auth.ts"
+	initial        = "initial"
+	approveKey     = "\n"
+	escapeKey      = "\x1b"
+	manifestName   = "package.json"
+	nestedManifest = "npm/cli/package.json"
+	patched        = "0.1.1"
+	bumpFlag       = "--bump"
+	providerFlag   = "--provider"
 )
 
 type repository struct {
@@ -580,6 +581,35 @@ func TestRefusesBeforeAskingTheProvider(t *testing.T) {
 			code:  cli.ExitFailed,
 			error: "publish: check package.json: unstaged changes",
 		},
+		{
+			name: "configured manifest missing",
+			setup: func(t *testing.T, repo *repository) {
+				t.Helper()
+				repo.git(t, "config", "publish.manifest", nestedManifest)
+			},
+			code:  cli.ExitFailed,
+			error: "publish: read the version: publish.manifest names " + nestedManifest + ", which does not exist",
+		},
+		{
+			name: "configured manifest empty",
+			setup: func(t *testing.T, repo *repository) {
+				t.Helper()
+				repo.git(t, "config", "publish.manifest", "")
+			},
+			code:  cli.ExitFailed,
+			error: "publish: read the version: find the manifest: publish.manifest is empty",
+		},
+		{
+			name: "unstaged configured manifest",
+			setup: func(t *testing.T, repo *repository) {
+				t.Helper()
+				repo.nestManifest(t)
+				repo.git(t, "add", "auth.ts")
+				write(t, repo.path(nestedManifest), strings.Replace(manifest, "true", "false", 1))
+			},
+			code:  cli.ExitFailed,
+			error: "publish: check " + nestedManifest + ": unstaged changes",
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -672,7 +702,7 @@ func TestWithoutManifestTheHighestTagIsBumped(t *testing.T) {
 	repo.git(t, "rm", "-q", manifestName)
 	repo.git(t, "commit", "-q", "-m", "drop package.json")
 
-	for _, tag := range []string{"v1.2.0", "v1.10.0", "v2.0.0-rc.1"} {
+	for _, tag := range []string{"v1.2.0", "v1.10.0-rc.1", "v1.10.0", "v0.9.0-alpha.1"} {
 		repo.git(t, "tag", tag)
 	}
 
@@ -685,6 +715,67 @@ func TestWithoutManifestTheHighestTagIsBumped(t *testing.T) {
 		t,
 		"tagged commit",
 		repo.remoteGit(t, "rev-list", "-n1", "v1.11.0"),
+		repo.git(t, "rev-parse", "HEAD"),
+	)
+}
+
+func TestWithoutManifestAPrereleaseTagStaysAPrerelease(t *testing.T) {
+	t.Parallel()
+
+	repo := newRepository(t)
+	repo.git(t, "rm", "-q", manifestName)
+	repo.git(t, "commit", "-q", "-m", "drop package.json")
+
+	for _, tag := range []string{"v0.1.0", "v0.2.0-alpha.1"} {
+		repo.git(t, "tag", tag)
+	}
+
+	repo.git(t, "push", "-q", "origin", "main")
+
+	expect(t, repo.publish(t, approveKey), cli.ExitOK, "version: 0.2.0-alpha.1 => 0.2.0-alpha.2")
+	expectEqual(
+		t,
+		"tagged commit",
+		repo.remoteGit(t, "rev-list", "-n1", "v0.2.0-alpha.2"),
+		repo.git(t, "rev-parse", "HEAD"),
+	)
+}
+
+func (r *repository) nestManifest(t *testing.T) {
+	t.Helper()
+
+	write(t, r.path(nestedManifest), manifest)
+	r.git(t, "rm", "-q", manifestName)
+	r.git(t, "add", nestedManifest)
+	r.git(t, "commit", "-q", "-m", "move package.json")
+	r.git(t, "push", "-q", "origin", "main")
+	r.git(t, "config", "publish.manifest", nestedManifest)
+}
+
+func TestConfiguredManifestIsBumpedFromASubdirectory(t *testing.T) {
+	t.Parallel()
+
+	repo := newRepository(t)
+	repo.nestManifest(t)
+
+	subdirectory := *repo
+	subdirectory.dir = repo.path("src")
+	write(t, subdirectory.path("index.ts"), "export {}\n")
+
+	expect(t, subdirectory.publish(t, approveKey), cli.ExitOK,
+		"version: 0.1.0 => 0.2.0", "pushed v0.2.0")
+	expectEqual(
+		t,
+		"bump commit",
+		repo.git(t, "show", "--format=", "--name-only", "HEAD"),
+		nestedManifest,
+	)
+	expectEqual(t, nestedManifest, read(t, repo.path(nestedManifest)),
+		strings.Replace(manifest, "0.1.0", "0.2.0", 1))
+	expectEqual(
+		t,
+		"tagged commit",
+		repo.remoteGit(t, "rev-list", "-n1", "v0.2.0"),
 		repo.git(t, "rev-parse", "HEAD"),
 	)
 }

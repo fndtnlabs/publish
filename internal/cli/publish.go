@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,9 +21,10 @@ import (
 )
 
 const (
-	manifestName = "package.json"
-	maxDiffBytes = 100_000
-	manifestMode = 0o600
+	defaultManifest = "package.json"
+	manifestKey     = "publish.manifest"
+	maxDiffBytes    = 100_000
+	manifestMode    = 0o600
 )
 
 var (
@@ -32,6 +34,8 @@ var (
 	errManifestUnstaged = errors.New("unstaged changes")
 	errManifestVersion  = errors.New("is not X.Y.Z or X.Y.Z-prerelease")
 	errManifestUpdate   = errors.New("no version string to replace")
+	errManifestMissing  = errors.New("does not exist")
+	errManifestEmpty    = errors.New("is empty")
 	errNotPrerelease    = errors.New(
 		"--bump prerelease needs a prerelease version such as 1.0.0-alpha.0",
 	)
@@ -40,9 +44,17 @@ var (
 )
 
 type releaseVersion struct {
+	top      string
+	path     string
 	manifest []byte
 	current  *semver.Version
 	level    semver.Level
+}
+
+type manifestLocation struct {
+	top        string
+	path       string
+	configured bool
 }
 
 type upstream struct {
@@ -54,6 +66,8 @@ type plan struct {
 	message  string
 	next     semver.Version
 	tag      string
+	top      string
+	path     string
 	manifest []byte
 }
 
@@ -130,7 +144,7 @@ func (r *run) propose(
 
 	err = version.checkManifest(ctx, r.repo)
 	if err != nil {
-		return nil, fmt.Errorf("check %s: %w", manifestName, err)
+		return nil, fmt.Errorf("check %s: %w", version.path, err)
 	}
 
 	diff, err := stagedDiff(ctx, r.repo)
@@ -168,7 +182,7 @@ func (r *run) propose(
 	if manifest != nil {
 		manifest, err = bumpManifest(manifest, version.current.String(), next)
 		if err != nil {
-			return nil, fmt.Errorf("update the version in %s: %w", manifestName, err)
+			return nil, fmt.Errorf("update the version in %s: %w", version.path, err)
 		}
 	}
 
@@ -176,6 +190,8 @@ func (r *run) propose(
 		message:  offer.message,
 		next:     next,
 		tag:      "v" + next.String(),
+		top:      version.top,
+		path:     version.path,
 		manifest: manifest,
 	}, nil
 }
@@ -200,12 +216,19 @@ func (r *run) release(ctx context.Context, target upstream, proposed *plan) erro
 	if proposed.manifest != nil {
 		tagMessage = "chore: bump to " + proposed.next.String()
 
-		err := os.WriteFile(filepath.Join(r.env.Dir, manifestName), proposed.manifest, manifestMode)
+		err := os.WriteFile(
+			filepath.Join(proposed.top, filepath.FromSlash(proposed.path)),
+			proposed.manifest,
+			manifestMode,
+		)
 		if err != nil {
-			return fmt.Errorf("write %s: %w", manifestName, err)
+			return fmt.Errorf("write %s: %w", proposed.path, err)
 		}
 
-		_, err = r.repo.output(ctx, "commit", "-q", "-m", tagMessage, "--", manifestName)
+		_, err = r.repo.output(
+			ctx,
+			"commit", "-q", "-m", tagMessage, "--", ":(top)"+proposed.path,
+		)
 		if err != nil {
 			return fmt.Errorf("commit the bump: %w", err)
 		}
@@ -230,46 +253,95 @@ func (r *run) release(ctx context.Context, target upstream, proposed *plan) erro
 }
 
 func (r *run) readRelease(ctx context.Context) (*releaseVersion, error) {
-	manifest, err := os.ReadFile(filepath.Join(r.env.Dir, manifestName))
-	if errors.Is(err, fs.ErrNotExist) {
-		current, found, tagErr := latestTag(ctx, r.repo)
+	location, err := locateManifest(ctx, r.repo)
+	if err != nil {
+		return nil, fmt.Errorf("find the manifest: %w", err)
+	}
+
+	root, err := os.OpenRoot(location.top)
+	if err != nil {
+		return nil, fmt.Errorf("open the repository root: %w", err)
+	}
+
+	manifest, err := root.ReadFile(location.path)
+	err = errors.Join(err, root.Close())
+
+	if errors.Is(err, fs.ErrNotExist) && !location.configured {
+		current, tagErr := latestTag(ctx, r.repo)
 		if tagErr != nil {
 			return nil, fmt.Errorf("list the version tags: %w", tagErr)
 		}
 
-		if !found {
-			return &releaseVersion{}, nil
-		}
+		return &releaseVersion{current: current}, nil
+	}
 
-		return &releaseVersion{current: &current}, nil
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf(
+			"%s names %s, which %w", manifestKey, location.path, errManifestMissing,
+		)
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", manifestName, err)
+		return nil, fmt.Errorf("read %s: %w", location.path, err)
 	}
 
 	current, err := manifestVersion(manifest)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", manifestName, err)
+		return nil, fmt.Errorf("%s: %w", location.path, err)
 	}
 
-	return &releaseVersion{manifest: manifest, current: &current}, nil
+	return &releaseVersion{
+		top:      location.top,
+		path:     location.path,
+		manifest: manifest,
+		current:  &current,
+	}, nil
 }
 
-func latestTag(ctx context.Context, repo *git) (semver.Version, bool, error) {
-	tags, err := repo.output(ctx, "tag", "--list", "v*", "--sort=-v:refname")
+func locateManifest(ctx context.Context, repo *git) (manifestLocation, error) {
+	location, err := repo.output(ctx, "rev-parse", "--show-toplevel", "--show-prefix")
 	if err != nil {
-		return semver.Version{}, false, fmt.Errorf("list tags: %w", err)
+		return manifestLocation{}, fmt.Errorf("find the repository root: %w", err)
 	}
+
+	top, prefix, _ := strings.Cut(location, "\n")
+
+	path, err := repo.output(ctx, "config", "--get", manifestKey)
+
+	exit, failed := errors.AsType[*exec.ExitError](err)
+	if failed && exit.ExitCode() == 1 {
+		return manifestLocation{top: top, path: prefix + defaultManifest}, nil
+	}
+
+	if err != nil {
+		return manifestLocation{}, fmt.Errorf("read %s: %w", manifestKey, err)
+	}
+
+	if path == "" {
+		return manifestLocation{}, fmt.Errorf("%s %w", manifestKey, errManifestEmpty)
+	}
+
+	return manifestLocation{top: top, path: path, configured: true}, nil
+}
+
+func latestTag(ctx context.Context, repo *git) (*semver.Version, error) {
+	tags, err := repo.output(ctx, "tag", "--list", "v*")
+	if err != nil {
+		return nil, fmt.Errorf("list tags: %w", err)
+	}
+
+	var latest *semver.Version
 
 	for tag := range strings.Lines(tags) {
 		version, ok := semver.Parse(strings.TrimPrefix(strings.TrimSpace(tag), "v"))
-		if ok && version.Prerelease == "" {
-			return version, true, nil
+		if !ok || latest != nil && version.Compare(*latest) <= 0 {
+			continue
 		}
+
+		latest = &version
 	}
 
-	return semver.Version{}, false, nil
+	return latest, nil
 }
 
 func chooseLevel(requested semver.Level, current *semver.Version) (semver.Level, error) {
@@ -355,7 +427,7 @@ func (r *releaseVersion) checkManifest(ctx context.Context, repo *git) error {
 		return nil
 	}
 
-	clean, err := repo.succeeds(ctx, "diff", "--quiet", "--", manifestName)
+	clean, err := repo.succeeds(ctx, "diff", "--quiet", "--", ":(top)"+r.path)
 	if err != nil {
 		return fmt.Errorf("inspect the worktree: %w", err)
 	}

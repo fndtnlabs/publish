@@ -15,8 +15,10 @@ import (
 const long = `publish sends the staged diff to an AI CLI, proposes a Conventional Commit message
 and the next version, then commits, tags v<version> and pushes after you approve.
 
-When nothing is staged, publish stages everything. The version comes from package.json, else
-from the highest vX.Y.Z tag, else it is 1.0.0. With package.json, the bump goes in a separate
+When nothing is staged, publish stages everything. The version comes from the manifest, else
+from the highest vX.Y.Z or vX.Y.Z-prerelease tag, else it is 1.0.0. The manifest is the file
+that "git config publish.manifest" names from the repository root, which must exist, else
+package.json in the current directory. With a manifest, the bump goes in a separate
 "chore: bump to <version>" commit. Cancelling, or any failure before the commit, leaves staging
 as it was.
 

@@ -28,8 +28,9 @@ p to bump patch
 ```
 
 - Nothing staged: everything is staged.
-- Version: from `package.json`, else the highest `vX.Y.Z` tag, else `1.0.0`. A prerelease such as `0.1.0-alpha.0` bumps to `0.1.0-alpha.1`; `r` returns to that bump.
-- With `package.json`, the bump goes in a separate `chore: bump to <version>` commit.
+- Version: from the manifest, else the highest `vX.Y.Z` or `vX.Y.Z-prerelease` tag, else `1.0.0`. A prerelease such as `0.1.0-alpha.0` bumps to `0.1.0-alpha.1`; `r` returns to that bump.
+- Manifest: the file that `git config publish.manifest` names from the repository root, such as `npm/cli/package.json`, else `package.json` in the current directory. A configured manifest that does not exist is an error.
+- With a manifest, the bump goes in a separate `chore: bump to <version>` commit.
 - Cancelling or any failure before the commit leaves staging as it was.
 
 Options, such as `--yes`, `--bump`, `--provider` and `--model`: `publish --help`.

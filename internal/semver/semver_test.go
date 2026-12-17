@@ -1,6 +1,7 @@
 package semver_test
 
 import (
+	"cmp"
 	"testing"
 
 	"github.com/fndtnlabs/publish/internal/semver"
@@ -66,6 +67,26 @@ func TestBump(t *testing.T) {
 
 		if got := version.Bump(test.level).String(); got != test.want {
 			t.Errorf("%s bumped %s = %s, want %s", test.from, test.level, got, test.want)
+		}
+	}
+}
+
+func TestCompareFollowsPrecedence(t *testing.T) {
+	t.Parallel()
+
+	ascending := []string{
+		"1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2",
+		"1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1", "1.1.0", "1.10.0", "2.0.0-0", "2.0.0",
+	}
+
+	for leftRank, leftText := range ascending {
+		for rightRank, rightText := range ascending {
+			left, _ := semver.Parse(leftText)
+			right, _ := semver.Parse(rightText)
+
+			if got, want := left.Compare(right), cmp.Compare(leftRank, rightRank); got != want {
+				t.Errorf("%s compared with %s = %d, want %d", leftText, rightText, got, want)
+			}
 		}
 	}
 }

@@ -6,8 +6,8 @@
 
 - Staging is never lost: `publish` records the index with `git write-tree` before it stages anything and restores it with `git read-tree` on every failure, cancellation or interruption until the change commit exists, and reports a restore that fails.
 - Child processes are stopped with `os.Interrupt` through `exec.Cmd.Cancel`, bounded by `WaitDelay`, never killed outright: a killed git leaves `.git/index.lock` behind and every later git command, the restore included, fails.
-- The change commit holds the diff and the bump commit only `package.json`; without `package.json` there is no bump commit and the tag goes on the change commit.
-- `package.json` changes only in its version string: the bump splices the new version into the original bytes, then parses the result to check it.
+- The change commit holds the diff and the bump commit only the manifest (`git config publish.manifest`, else `package.json`); without a manifest there is no bump commit and the tag goes on the change commit.
+- The manifest changes only in its version string: the bump splices the new version into the original bytes, then parses the result to check it.
 - The provider runs without tools and sees only the diff: claude with `--safe-mode --tools ""`, codex with `--sandbox read-only`, gemini with a policy that denies every tool.
 
 ## Commands

@@ -2,6 +2,7 @@
 package semver
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strconv"
@@ -62,6 +63,54 @@ func (v Version) String() string {
 	}
 
 	return release + "-" + v.Prerelease
+}
+
+func (v Version) Compare(other Version) int {
+	release := cmp.Or(
+		cmp.Compare(v.Major, other.Major),
+		cmp.Compare(v.Minor, other.Minor),
+		cmp.Compare(v.Patch, other.Patch),
+	)
+	if release != 0 {
+		return release
+	}
+
+	if v.Prerelease == other.Prerelease {
+		return 0
+	}
+
+	if v.Prerelease == "" {
+		return 1
+	}
+
+	if other.Prerelease == "" {
+		return -1
+	}
+
+	return slices.CompareFunc(
+		strings.Split(v.Prerelease, "."),
+		strings.Split(other.Prerelease, "."),
+		compareIdentifiers,
+	)
+}
+
+func compareIdentifiers(left, right string) int {
+	leftNumeric := strings.Trim(left, "0123456789") == ""
+	rightNumeric := strings.Trim(right, "0123456789") == ""
+
+	if leftNumeric && rightNumeric {
+		return cmp.Or(cmp.Compare(len(left), len(right)), strings.Compare(left, right))
+	}
+
+	if leftNumeric {
+		return -1
+	}
+
+	if rightNumeric {
+		return 1
+	}
+
+	return strings.Compare(left, right)
 }
 
 func (v Version) Bump(level Level) Version {

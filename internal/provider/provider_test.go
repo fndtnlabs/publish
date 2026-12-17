@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -248,6 +249,15 @@ func TestAskRejectsInvalidMessages(t *testing.T) {
 		`{"type":"fix","scope":"","message":""}`,
 		`{"type":"fix","scope":"","message":"first\nsecond"}`,
 		`{"type":"fix","scope":"","message":"first"} {"type":"fix","scope":"","message":"second"}`,
+		`{"type":"feat","scope":"\"\"","message":"add a parser"}`,
+		`{"type":"feat","scope":"auth ts","message":"add jwt signing"}`,
+		`{"type":"feat","scope":"auth(ts)","message":"add jwt signing"}`,
+		`{"type":"feat","scope":"auth:","message":"add jwt signing"}`,
+		`{"type":"feat","scope":"","message":" add jwt signing"}`,
+		`{"type":"feat","scope":"","message":"add jwt signing "}`,
+		`{"type":"feat","scope":"","message":"\u000badd jwt signing"}`,
+		`{"type":"feat","scope":"","message":"add jwt signing\u00a0"}`,
+		`{"type":"feat","scope":"","message":"add jwt\u2028signing"}`,
 	} {
 		for _, name := range provider.Names() {
 			stubbed := newStub(t, name, response)
@@ -257,6 +267,45 @@ func TestAskRejectsInvalidMessages(t *testing.T) {
 				t.Errorf("%s answering %s: commit %q, error %v", name, response, commit, err)
 			}
 		}
+	}
+}
+
+func TestAskAcceptsTheScopesReposUse(t *testing.T) {
+	t.Parallel()
+
+	for _, scope := range []string{"auth.ts", "internal/cli", ".github", "@fndtn/lint", "_internal"} {
+		response := `{"type":"chore","scope":"` + scope + `","message":"tidy up"}`
+
+		commit, err := provider.Ask(t.Context(), newStub(t, claude, response).request)
+		if err != nil || commit.String() != "chore("+scope+"): tidy up" {
+			t.Errorf("scope %q: commit %q, error %v", scope, commit, err)
+		}
+	}
+}
+
+type schemaProperty struct {
+	Pattern string `json:"pattern"`
+}
+
+func TestAskGivesTheScopeRuleToTheProvider(t *testing.T) {
+	t.Parallel()
+
+	stubbed := newStub(t, codex, valid)
+	stubbed.ask(t)
+
+	var schema struct {
+		Properties map[string]schemaProperty `json:"properties"`
+	}
+
+	err := json.Unmarshal([]byte(stubbed.read(t, "schema")), &schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	scope := schema.Properties["scope"].Pattern
+	if pattern := regexp.MustCompile(scope); pattern.MatchString(`""`) ||
+		!pattern.MatchString("internal/cli") {
+		t.Errorf("scope pattern = %q", scope)
 	}
 }
 

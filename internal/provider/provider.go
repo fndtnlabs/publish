@@ -12,14 +12,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const prompt = `Summarize this git diff as a single Conventional Commit.
 - type: the conventional commit type.
-- scope: the main file or module changed (e.g. auth.ts), or "" when changes span unrelated areas.
+- scope: the main file or module changed, such as auth.ts or cli;
+  an empty string when the changes span unrelated areas.
 - message: imperative mood, lowercase, no trailing period, at most 60 characters.
 Use only the provided diff. Do not use tools or change files.`
 
@@ -32,6 +36,9 @@ priority = 999
 const (
 	fileMode  = 0o600
 	waitDelay = 5 * time.Second
+
+	scopePattern   = `^(?:[A-Za-z0-9@._][A-Za-z0-9@._/-]*)?$`
+	messagePattern = `^\S(?:.*\S)?$`
 )
 
 var (
@@ -41,6 +48,10 @@ var (
 	errMissingField   = errors.New("type, scope or message is missing")
 	errEmptyMessage   = errors.New("empty message")
 	errMultilineField = errors.New("a field spans more than one line")
+	errInvalidScope   = errors.New("the scope is not a file or module name")
+	errPaddedMessage  = errors.New("the message starts or ends with whitespace")
+
+	validScope = regexp.MustCompile(scopePattern)
 )
 
 type Commit struct {
@@ -239,7 +250,8 @@ func types() []string {
 func schema() string {
 	return `{"type":"object","additionalProperties":false,"required":["type","scope","message"],` +
 		`"properties":{"type":{"type":"string","enum":["` + strings.Join(types(), `","`) + `"]},` +
-		`"scope":{"type":"string"},"message":{"type":"string","minLength":1}}}`
+		`"scope":{"type":"string","pattern":` + strconv.Quote(scopePattern) + `},` +
+		`"message":{"type":"string","minLength":1,"pattern":` + strconv.Quote(messagePattern) + `}}}`
 }
 
 func absent(value jsontext.Value) bool {
@@ -272,8 +284,16 @@ func parse(response []byte) (Commit, error) {
 		return Commit{}, errEmptyMessage
 	}
 
-	if strings.ContainsAny(*fields.Type+*fields.Scope+*fields.Message, "\r\n") {
+	if strings.ContainsAny(*fields.Type+*fields.Scope+*fields.Message, "\r\n\u2028\u2029") {
 		return Commit{}, errMultilineField
+	}
+
+	if !validScope.MatchString(*fields.Scope) {
+		return Commit{}, fmt.Errorf("%w: %q", errInvalidScope, *fields.Scope)
+	}
+
+	if strings.TrimFunc(*fields.Message, unicode.IsSpace) != *fields.Message {
+		return Commit{}, fmt.Errorf("%w: %q", errPaddedMessage, *fields.Message)
 	}
 
 	return Commit{Type: *fields.Type, Scope: *fields.Scope, Message: *fields.Message}, nil
