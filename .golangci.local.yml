@@ -4,17 +4,49 @@ linters:
       rules:
         modules:
           allow:
+            - github.com/fndtnlabs/cli
             - github.com/fndtnlabs/publish
-            - github.com/spf13/cobra
             - golang.org/x/term
-        base:
+        release:
+          list-mode: lax
+          files:
+            - "**/internal/release/**"
+          allow:
+            - github.com/fndtnlabs/publish/internal/release
+            - github.com/fndtnlabs/publish/internal/provider
+            - github.com/fndtnlabs/publish/internal/cleanup
+            - github.com/fndtnlabs/publish/internal/semver
+          deny:
+            - pkg: github.com/fndtnlabs/publish/internal
+              desc: "release imports provider, cleanup and semver"
+        provider:
           list-mode: lax
           files:
             - "**/internal/provider/**"
-            - "**/internal/semver/**"
+          allow:
+            - github.com/fndtnlabs/publish/internal/provider
+            - github.com/fndtnlabs/publish/internal/cleanup
           deny:
-            - pkg: github.com/fndtnlabs/publish/internal/cli
-              desc: "provider and semver sit below cli in the layer order cli, provider and semver"
+            - pkg: github.com/fndtnlabs/publish/internal
+              desc: "provider imports only cleanup"
+        cleanup:
+          list-mode: lax
+          files:
+            - "**/internal/cleanup/**"
+          allow:
+            - github.com/fndtnlabs/publish/internal/cleanup
+          deny:
+            - pkg: github.com/fndtnlabs/publish/internal
+              desc: "cleanup imports no other layer"
+        semver:
+          list-mode: lax
+          files:
+            - "**/internal/semver/**"
+          allow:
+            - github.com/fndtnlabs/publish/internal/semver
+          deny:
+            - pkg: github.com/fndtnlabs/publish/internal
+              desc: "semver imports no other layer"
     tagliatelle:
       case:
         overrides:
@@ -23,14 +55,6 @@ linters:
               json: snake
   exclusions:
     rules:
-      - path: ^internal/cli/git\.go$
-        linters:
-          - gosec
-        text: G204
-      - path: ^internal/provider/provider\.go$
-        linters:
-          - gosec
-        text: G204|G304
       - path: _test\.go$
         linters:
           - gosec

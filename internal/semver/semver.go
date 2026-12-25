@@ -35,8 +35,8 @@ var syntax = regexp.MustCompile(
 		`(?:-(` + identifier + `(?:\.` + identifier + `)*))?$`,
 )
 
-func Levels() []Level {
-	return []Level{Major, Minor, Patch, Prerelease}
+func Levels() []string {
+	return []string{string(Major), string(Minor), string(Patch), string(Prerelease)}
 }
 
 func Parse(text string) (Version, bool) {

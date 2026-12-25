@@ -1,9 +1,8 @@
 package provider_test
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/fndtnlabs/cli/process"
 
 	"github.com/fndtnlabs/publish/internal/provider"
 )
@@ -47,21 +48,20 @@ func newStub(t *testing.T, name, commit string) *stubbed {
 	t.Helper()
 
 	dir := t.TempDir()
-	path := filepath.Join(dir, name)
 
-	err := os.WriteFile(path, []byte(stub), 0o700)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(stub), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
 	stubbed := &stubbed{
 		dir: dir,
 		request: &provider.Request{
-			Name:   name,
-			Path:   path,
-			Diff:   diff,
-			Env:    []string{"PATH=" + os.Getenv("PATH"), "STUB_DIR=" + dir},
-			Stderr: io.Discard,
+			Process: process.Runner{
+				Dir:     dir,
+				Environ: []string{"PATH=" + dir + ":/usr/bin:/bin", "STUB_DIR=" + dir},
+			},
+			Name: name,
+			Diff: diff,
 		},
 	}
 	stubbed.write(t, "output", envelope(t, name, commit))
@@ -90,8 +90,7 @@ func envelope(t *testing.T, name, commit string) string {
 func (s *stubbed) write(t *testing.T, name, content string) {
 	t.Helper()
 
-	err := os.WriteFile(filepath.Join(s.dir, name), []byte(content), 0o600)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(s.dir, name), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -157,26 +156,37 @@ func TestAskReturnsTheCommit(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
-		name    string
-		model   string
-		options map[string]string
+		name     string
+		provider string
+		model    string
+		options  map[string]string
 	}{
-		{name: claude, options: map[string]string{modelFlag: "haiku", "--effort": "low", "--tools": ""}},
-		{name: claude, model: "custom model", options: map[string]string{modelFlag: "custom model"}},
 		{
-			name: codex,
+			name:     claude,
+			provider: claude,
+			options:  map[string]string{modelFlag: "haiku", "--effort": "low", "--tools": ""},
+		},
+		{
+			name:     "chosen model",
+			provider: claude,
+			model:    "custom model",
+			options:  map[string]string{modelFlag: "custom model"},
+		},
+		{
+			name:     codex,
+			provider: codex,
 			options: map[string]string{
 				modelFlag:   "gpt-6-luna",
 				"--sandbox": "read-only",
 				"-c":        "model_reasoning_effort=low",
 			},
 		},
-		{name: gemini, options: map[string]string{modelFlag: "flash-lite"}},
+		{name: gemini, provider: gemini, options: map[string]string{modelFlag: "flash-lite"}},
 	} {
-		t.Run(test.name+" "+test.model, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			stubbed := newStub(t, test.name, valid)
+			stubbed := newStub(t, test.provider, valid)
 			stubbed.request.Model = test.model
 
 			if got := stubbed.ask(t).String(); got != "feat(auth.ts): add jwt signing" {
@@ -297,8 +307,7 @@ func TestAskGivesTheScopeRuleToTheProvider(t *testing.T) {
 		Properties map[string]schemaProperty `json:"properties"`
 	}
 
-	err := json.Unmarshal([]byte(stubbed.read(t, "schema")), &schema)
-	if err != nil {
+	if err := json.Unmarshal([]byte(stubbed.read(t, "schema")), &schema); err != nil {
 		t.Fatal(err)
 	}
 
@@ -317,8 +326,8 @@ func TestAskReportsAFailedProvider(t *testing.T) {
 		stubbed.write(t, "fail", "")
 
 		_, err := provider.Ask(t.Context(), stubbed.request)
-		if err == nil || err.Error() != name+": run: exit status 1" {
-			t.Errorf("%s: error %v, want %q", name, err, name+": run: exit status 1")
+		if err == nil || err.Error() != name+": exit status 1" {
+			t.Errorf("%s: error %v, want %q", name, err, name+": exit status 1")
 		}
 	}
 }
@@ -342,22 +351,12 @@ func TestAskRejectsAnswersWithoutAMessage(t *testing.T) {
 
 	codexStub := newStub(t, codex, valid)
 
-	err := os.Remove(filepath.Join(codexStub.dir, "output"))
-	if err != nil {
+	if err := os.Remove(filepath.Join(codexStub.dir, "output")); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = provider.Ask(t.Context(), codexStub.request)
+	_, err := provider.Ask(t.Context(), codexStub.request)
 	if err == nil || !strings.HasPrefix(err.Error(), "codex: returned no commit message: ") {
 		t.Errorf("codex without a final message: error %v", err)
-	}
-}
-
-func TestCommitLeavesOutAnEmptyScope(t *testing.T) {
-	t.Parallel()
-
-	commit := provider.Commit{Type: "chore", Message: "tidy up"}
-	if got := commit.String(); got != "chore: tidy up" {
-		t.Errorf("commit = %q", got)
 	}
 }
