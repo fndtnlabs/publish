@@ -691,19 +691,6 @@ func TestRefusesBeforeAskingTheProvider(t *testing.T) {
 				"not one of a remote: run \"git push -u <remote> topic\" first\n",
 		},
 		{
-			name: "manifest in a folder above",
-			setup: func(t *testing.T, repo *repository) {
-				t.Helper()
-
-				repo.dir = repo.path("src")
-				write(t, repo.path("index.ts"), "export {}\n")
-			},
-			code: cli.ExitFailed,
-			error: "publish: src/package.json does not exist, but package.json does and has the version: " +
-				"run publish in its folder, or \"git config publish.manifest package.json\" " +
-				"to use it from every folder\n",
-		},
-		{
 			name: "nothing to commit",
 			setup: func(t *testing.T, repo *repository) {
 				t.Helper()
@@ -900,6 +887,25 @@ func (r *repository) nestManifest(t *testing.T) {
 	r.git(t, "commit", "-q", "-m", "move package.json")
 	r.git(t, "push", "-q", "origin", "main")
 	r.git(t, "config", "publish.manifest", nestedManifest)
+}
+
+func TestTheNearestManifestAboveWithAVersionIsBumped(t *testing.T) {
+	t.Parallel()
+
+	repo := newRepository(t)
+	write(t, repo.path(nestedManifest), manifest)
+	write(t, repo.path("npm/cli/src/package.json"), `{"type":"module"}`)
+	repo.git(t, "add", "npm")
+	repo.git(t, "commit", "-q", "-m", "add the npm package")
+
+	subdirectory := *repo
+	subdirectory.dir = repo.path("npm/cli/src/commands")
+	write(t, subdirectory.path("index.ts"), "export {}\n")
+
+	expect(t, subdirectory.publish(t, approveKey), cli.ExitOK, "pushed v0.2.0")
+	expectEqual(t, nestedManifest, read(t, repo.path(nestedManifest)),
+		strings.Replace(manifest, "0.1.0", "0.2.0", 1))
+	expectEqual(t, manifestName, read(t, repo.path(manifestName)), manifest)
 }
 
 func TestConfiguredManifestIsBumpedFromASubdirectory(t *testing.T) {

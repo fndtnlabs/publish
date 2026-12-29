@@ -25,8 +25,9 @@ upstream.
 When nothing is staged, publish stages everything. The version comes from the manifest, else
 from the highest vX.Y.Z or vX.Y.Z-prerelease tag, else it is 1.0.0. The manifest is the file
 that "git config publish.manifest" names from the repository root, which must exist, else
-package.json in the current directory; when only a folder above has one with a version, publish
-stops. With a manifest, the bump goes in a separate "chore: bump to <version>" commit.
+package.json in the current directory, else in the nearest folder above, up to the repository
+root, that has one with a version. With a manifest, the bump goes in a separate
+"chore: bump to <version>" commit.
 
 Cancelling, or any failure before the commit, leaves staging as it was. When something else
 stages, commits or switches the branch before you approve, publish commits nothing and keeps what

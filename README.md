@@ -65,7 +65,7 @@ An AI agent, or a run without a terminal, has nobody to press a key: without `--
 
 The proposal goes to stderr and only the result to stdout. The exit status is `0` when the release is pushed, `1` when it was not approved, `2` when something failed, and `130` when it was interrupted.
 
-The version comes from the manifest, else from the highest `vX.Y.Z` or `vX.Y.Z-prerelease` tag, else it is `1.0.0`. The manifest is `package.json` in the current directory, and `publish` stops when only a folder above has one with a version. The repository can name another file, from its root, for every folder:
+The version comes from the manifest, else from the highest `vX.Y.Z` or `vX.Y.Z-prerelease` tag, else it is `1.0.0`. The manifest is `package.json` in the current directory, else in the nearest folder above, up to the repository root, that has one with a version. The repository can name another file, from its root, for every folder:
 
 ```sh
 git config publish.manifest npm/cli/package.json

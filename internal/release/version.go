@@ -42,9 +42,8 @@ func readVersion(ctx context.Context, repo *repository) (*currentVersion, error)
 
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && !location.configured:
-		err = location.checkAbove()
-		if err != nil {
-			return nil, err
+		if above := location.versionAbove(); above != nil {
+			return above, nil
 		}
 
 		return versionOfTags(ctx, repo)
@@ -97,7 +96,7 @@ func (l *manifestLocation) read() ([]byte, error) {
 	return manifest, cleanup.Join(err, root.Close())
 }
 
-func (l *manifestLocation) checkAbove() error {
+func (l *manifestLocation) versionAbove() *currentVersion {
 	for folder := filepath.Dir(l.path); folder != "."; {
 		folder = filepath.Dir(folder)
 		above := &manifestLocation{top: l.top, path: filepath.Join(folder, defaultManifest)}
@@ -107,10 +106,8 @@ func (l *manifestLocation) checkAbove() error {
 			continue
 		}
 
-		if _, err := manifestVersion(manifest); err == nil {
-			return fmt.Errorf("%s does not exist, but %s does and has the version: "+
-				"run publish in its folder, or \"git config %s %s\" to use it from every folder",
-				l.path, above.path, manifestKey, above.path)
+		if current, err := manifestVersion(manifest); err == nil {
+			return &currentVersion{current: &current, manifest: above}
 		}
 	}
 
